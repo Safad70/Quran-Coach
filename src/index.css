@@ -1,0 +1,10 @@
+@import "tailwindcss";
+
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+}
+
+/* Arabic text gets a naskh font where available, falling back gracefully. */
+[dir="rtl"] {
+  font-family: "Amiri", "Scheherazade New", "Noto Naskh Arabic", "Times New Roman", serif;
+}
