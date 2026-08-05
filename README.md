@@ -5,14 +5,19 @@ A **free, open-source, privacy-friendly** web app that listens to your Qurʾān 
 **Live:** https://quran-coach.pages.dev
 
 ## Features
-- Pick any surah and recite **ayah by ayah** (hifz session); get graded at the end.
-- **Word-level feedback:** 🟢 correct · 🔴 wrong word · 🟠 missed — plus specific, grounded coaching tips.
-- **Tajweed-coloured Qurʾān** (madd, ghunnah, qalqalah, ikhfāʾ, idghām, iqlāb, silent letters…).
-- **Memorize mode** — hide the text while reciting, reveal it (coloured) on grading.
+- **Live follow-along** — tap the mic once and recite. Words colour in as they're heard, the current ayah scrolls itself into view, and the page follows you across ayah boundaries with no taps.
+- **Tap per ayah** — the original batch mode, kept as the low-bandwidth path: one transcription request per ayah instead of one every couple of seconds.
+- **Word-level feedback** — correct · didn't match · missed, marked by an underlay whose *bar style* (not just hue) carries the meaning, so it reads correctly with any colour vision. The Qurʾānic text itself is never recoloured or struck through.
+- **Tajweed-coloured Qurʾān** (madd, ghunnah, qalqalah, ikhfāʾ, idghām, iqlāb, silent letters…), in a palette measured for contrast in both themes.
+- **Mushaf typography and full dark mode** — Amiri Quran, sized from the viewport and clamped, with the leading Uthmani diacritics actually need.
+- **Memorize mode** — the text stays blanked and reveals itself word by word as you recite it.
+- **Streaks & progress** — daily goal, activity strip, per-surah strength, and what's worth revisiting. Stored in `localStorage` only; nothing leaves your device.
 - Reference recitations + word-by-word Qurʾān data.
 
 ## How it works
 Records your recitation → transcribes it with **Whisper** (via a server proxy that keeps the API key private) → normalizes the Arabic and **aligns it to the verse text** → highlights the differences and generates coaching grounded strictly in what was detected.
+
+In live mode this runs on a loop: every ~1.8 s the current audio segment is re-transcribed and re-aligned against a window of the surah's word stream, advancing a cursor. Two rules keep it honest — words past the last confirmed match stay **pending** rather than "missed" (you simply haven't said them yet), and words lost in a segment handover are marked **unheard** rather than counted against you.
 
 > Pronunciation / tajweed-level *mistake detection* (catching subtly mispronounced letters) is a planned **Phase 2** using phoneme models + forced alignment — see [TODO.md](./TODO.md).
 
@@ -24,8 +29,18 @@ Vite + React + TypeScript + Tailwind (static SPA) · Cloudflare Pages + a Pages 
 npm install
 npm run dev            # UI only
 npx wrangler pages dev # to also run the /api/transcribe function locally
+npm test               # aligner, streak, tajweed and coaching checks
+npm run test:locate    # "recite anywhere" accuracy (needs network)
+npm run typecheck
+npm run preview        # ALWAYS check styling here, not in `dev` — see below
 ```
+
+> **Check CSS in `preview`, not `dev`.** Vite's dev server has been observed not to
+> emit Tailwind's utility layer for `src/index.css`, which makes the theme look
+> broken while the production build is correct.
 Create a `.env` with `GROQ_API_KEY=...` (used by the function/proxy). Never commit it.
+
+Live mode needs `/api/transcribe`, so use `wrangler pages dev` to exercise it — plain `npm run dev` serves the UI but every transcription request will 404.
 
 ## Deploy (Cloudflare Pages)
 ```bash

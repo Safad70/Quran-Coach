@@ -2,8 +2,27 @@
 <html lang="en" dir="ltr">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
     <title>Quran Recitation Coach</title>
+
+    <!--
+      Qur'anic text needs a real naskh font. src/index.css has always asked for
+      Amiri / Scheherazade, but nothing ever loaded them and none is a system font
+      on Windows, macOS, Android or iOS — so the text was falling all the way
+      through to Times New Roman, which positions tashkeel poorly and lacks the
+      Qur'anic marks (superscript alef, waqf signs) entirely.
+
+      Amiri Quran is the Qur'anic cut of Amiri and covers U+0600-06FF including
+      those marks. Loaded from Google Fonts because no binary assets are committed;
+      `display=swap` means a slow font never blocks reading.
+    -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Scheherazade+New:wght@400;600&display=swap"
+      rel="stylesheet"
+    />
   </head>
   <body>
     <div id="root"></div>

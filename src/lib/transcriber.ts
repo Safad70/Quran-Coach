@@ -21,7 +21,9 @@ export interface Transcriber {
   label: string
   /** On-device models load lazily; UI can show progress until this is true. */
   ready: boolean
-  transcribe(audio: Blob): Promise<TranscriptResult>
+  /** `signal` lets live-follow abandon a tick that is still in flight when the
+   *  session ends or a newer tick supersedes it. */
+  transcribe(audio: Blob, signal?: AbortSignal): Promise<TranscriptResult>
 }
 
 /** Placeholder engine for building/testing the UI with no real ASR. */
@@ -36,6 +38,16 @@ export class MockTranscriber implements Transcriber {
   }
 }
 
+// Groq infers the audio format from the filename, so a Safari fMP4 clip sent as
+// ".webm" is rejected. Derive the extension from the blob's own MIME type.
+function fileNameFor(type: string): string {
+  if (type.includes('mp4') || type.includes('m4a')) return 'recitation.mp4'
+  if (type.includes('ogg')) return 'recitation.ogg'
+  if (type.includes('wav')) return 'recitation.wav'
+  if (type.includes('mpeg')) return 'recitation.mp3'
+  return 'recitation.webm'
+}
+
 /**
  * Real engine #1: posts the recording to our own /api/transcribe proxy (a
  * Cloudflare Pages Function) that calls Groq Whisper with the secret key.
@@ -46,10 +58,10 @@ export class GroqProxyTranscriber implements Transcriber {
   label = 'Groq Whisper (cloud)'
   ready = true
   constructor(private endpoint = '/api/transcribe') {}
-  async transcribe(audio: Blob): Promise<TranscriptResult> {
+  async transcribe(audio: Blob, signal?: AbortSignal): Promise<TranscriptResult> {
     const fd = new FormData()
-    fd.append('file', audio, 'recitation.webm')
-    const res = await fetch(this.endpoint, { method: 'POST', body: fd })
+    fd.append('file', audio, fileNameFor(audio.type))
+    const res = await fetch(this.endpoint, { method: 'POST', body: fd, signal })
     const data = (await res.json().catch(() => ({}))) as Record<string, any>
     if (!res.ok || data.error) throw new Error(data.error || `transcribe: HTTP ${res.status}`)
     return {

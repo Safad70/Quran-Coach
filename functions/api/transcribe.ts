@@ -22,7 +22,10 @@ export const onRequestPost = async (ctx: any): Promise<Response> => {
     } catch {
       okOrigin = false
     }
-    if (!okOrigin) return json({ error: 'forbidden' }, 403)
+    if (!okOrigin) {
+      console.warn('transcribe: forbidden origin', origin || '(none)')
+      return json({ error: 'forbidden' }, 403)
+    }
 
     const form = await ctx.request.formData()
     const file = form.get('file')
@@ -47,7 +50,10 @@ export const onRequestPost = async (ctx: any): Promise<Response> => {
     })
 
     const data = await r.json().catch(() => null)
-    if (!r.ok || !data) return json(data || { error: 'bad response from Groq' }, r.ok ? 502 : r.status)
+    if (!r.ok || !data) {
+      console.error('transcribe: groq non-ok', r.status, (file as File).size, 'bytes')
+      return json(data || { error: 'bad response from Groq' }, r.ok ? 502 : r.status)
+    }
 
     const segs: any[] = Array.isArray(data.segments) ? data.segments : []
     const avg = segs.length ? segs.reduce((a, s) => a + (s.avg_logprob || 0), 0) / segs.length : null
@@ -55,6 +61,7 @@ export const onRequestPost = async (ctx: any): Promise<Response> => {
 
     return json({ text: data.text ?? '', duration: data.duration ?? null, avg_logprob: avg, no_speech_prob: noSpeech }, 200)
   } catch (e: any) {
+    console.error('transcribe: failed', e?.message || e)
     return json({ error: e?.message || 'transcription failed' }, 500)
   }
 }

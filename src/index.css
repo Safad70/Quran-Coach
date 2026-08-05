@@ -1,10 +1,703 @@
+/* =============================================================================
+   Quran Recitation Coach — "Mihrab" design system
+   Tailwind v4.3, CSS-first config. No tailwind.config.js, no postcss.config.js.
+
+   Layout of this file:
+     1. dark variant declaration
+     2. raw colour values, light  (:root)
+     3. raw colour values, dark   (OS default, then explicit .dark class)
+     4. @theme inline  — colour/size tokens that must follow the cascade
+     5. @theme         — static tokens (fonts, scale, radii, spacing, motion)
+     6. keyframes
+     7. base layer
+     8. components layer — Qur'anic type + the correctness underlay
+     9. reduced motion
+
+   NAMES THAT ARE LOAD-BEARING — do not rename without editing the components:
+     --font-arabic   -> `font-arabic` (VerseList.tsx:78)
+     --text-ayah     -> `text-ayah`   (VerseList.tsx:78)
+     --tj-<rule>     -> tajweedColor() in src/lib/tajweed.ts returns
+                        `var(--tj-${rule.replace(/_/g,'-')})`. The rule keys are
+                        the literal keys of TAJWEED_RULES, including the
+                        codebase's spelling `qalaqah`.
+   ============================================================================= */
+
 @import "tailwindcss";
 
-:root {
-  font-family: system-ui, -apple-system, sans-serif;
+/* ---------------------------------------------------------------------------
+   1. DARK VARIANT
+   An explicit .dark / .light class on <html> always wins; with neither class
+   the OS preference decides. This is what lets a Theme control offer
+   System / Light / Dark honestly.
+   --------------------------------------------------------------------------- */
+@custom-variant dark {
+  &:where(.dark, .dark *) {
+    @slot;
+  }
+  @media (prefers-color-scheme: dark) {
+    &:where(:root:not(.light), :root:not(.light) *) {
+      @slot;
+    }
+  }
 }
 
-/* Arabic text gets a naskh font where available, falling back gracefully. */
-[dir="rtl"] {
-  font-family: "Amiri", "Scheherazade New", "Noto Naskh Arabic", "Times New Roman", serif;
+/* ---------------------------------------------------------------------------
+   2. LIGHT VALUES
+   Warm near-monochrome page, one saturated green as the only brand accent.
+   Deliberately OUTSIDE @theme so they cascade: a theme switch is then pure CSS
+   with zero React re-renders and no matchMedia listener.
+
+   Every ratio below was computed against the exact surface named, not #FFF.
+   --------------------------------------------------------------------------- */
+:root {
+  color-scheme: light;
+
+  /* surfaces */
+  --c-page: #fbfaf7; /* the mushaf ground — no card, no border */
+  --c-surface: #ffffff; /* sheets, dock, coaching cards */
+  --c-sunken: #f2efe9; /* stat tiles, empty heat cells, inset rows */
+  --c-dock: rgb(255 255 255 / 0.86); /* + backdrop-blur */
+  --c-scrim: rgb(20 17 14 / 0.42);
+  --c-halo: #ffffff; /* current-ayah lift. NEUTRAL, never tinted. */
+
+  /* ink ramp — one ramp, two jobs: UI text tiers AND focus tiers of the
+     Qur'anic text. All three clear 4.5:1 on page and surface, so receding an
+     ayah never drops it below AA. The focus effect is the RATIO BETWEEN tiers,
+     never opacity — opacity blends toward the background and would take the
+     scripture below AA as it recedes. */
+  --c-ink: #14110e; /* 18.02 page · 18.81 surface */
+  --c-ink-2: #57514a; /*  7.50 page ·  7.83 surface */
+  --c-muted: #6b655d; /*  5.52 page ·  5.76 surface */
+
+  /* lines */
+  --c-line: #e6e2da; /* hairline seam — decorative, never the sole affordance */
+  --c-line-strong: #948a79; /*  3.26 page — control outlines, memorize blanks */
+
+  /* accent */
+  --c-accent: #0e7a4a; /*  5.16 page; #FFF glyph on it = 5.38 */
+  --c-accent-ink: #ffffff;
+  --c-accent-quiet: #e8f3ec;
+  --c-focus: #0e7a4a;
+
+  /* CORRECTNESS.
+     Displayed scripture keeps --c-ink at 18:1 in every state. Status is carried
+     by a background wash plus a bar on the inline-box floor. BAR STYLE, not
+     hue, is the primary channel (WCAG 1.4.1): thin solid / thick solid /
+     thick dashed / thin dotted survives all three dichromacies.
+     Nothing is dimmed. Nothing is struck through. */
+  --c-ok: #146a3a; /* 6.38 */
+  --c-ok-wash: #e3f2e8; /* ink on it = 16.24 */
+  --c-wrong: #b3261e; /* 6.26 — "didn't match", never "mistake" */
+  --c-wrong-wash: #fbe6e3;
+  --c-missed: #8a5a00; /* 5.68 */
+  --c-missed-wash: #f7eedb;
+  --c-unheard: #6b655d; /* 5.52 — not judged: bar only, no wash */
+  --c-caret: #0e7a4a;
+  --c-caret-wash: #cfebdb;
+  --c-current-wash: #f1f7f2; /* current-ayah band; ink on it = 17.31 */
+  --c-blank: #c6beae; /* memorize blank, with a --c-line-strong outline */
+
+  /* TAJWEED — text colour, and the ONLY thing that recolours the scripture.
+     Measured against #FBFAF7, not #FFF. Three values from the common
+     white-ground set fail on a warm page and are corrected here:
+       #6E7276 -> 4.64, #906F00 -> 4.51, #017CB7 -> 4.40 (a real AA failure). */
+  --tj-ham-wasl: #696d71; /* 5.00 */
+  --tj-laam-shamsiyah: #696d71;
+  --tj-slnt: #696d71;
+  --tj-madda-normal: #856600; /* 5.16 */
+  --tj-madda-permissible: #9d5001; /* 5.62 */
+  --tj-madda-obligatory: #a52b1e; /* 6.79 */
+  --tj-madda-necessary: #91093d; /* 8.71 */
+  --tj-ghunnah: #2d7f35; /* 4.79 */
+  --tj-qalaqah: #304dab; /* 7.25  — key spelling matches TAJWEED_RULES */
+  --tj-ikhfa: #8245a0; /* 6.08 */
+  --tj-ikhfa-shafawi: #8245a0;
+  --tj-iqlab: #016a9c; /* 5.68 */
+  --tj-idgham-ghunnah: #046869; /* 6.31 */
+  --tj-idgham-wo-ghunnah: #046869;
+  --tj-idgham-shafawi: #046869;
+  --tj-idgham-mutajanisayn: #046869;
+  --tj-idgham-mutaqaribayn: #046869;
+  --tj-default: #57514a;
+
+  /* HEAT RAMP — shared by the practice heatmap and mistake history, so the
+     whole app reads as one colour system. Background layer only; every cell
+     also carries an accessible name, so colour is never the sole channel. */
+  --c-heat-0: #edeae3;
+  --c-heat-1: #c9e4d3;
+  --c-heat-2: #98cdb0;
+  --c-heat-3: #5dae84;
+  --c-heat-4: #0e7a4a;
+
+  /* QUR'ANIC TYPE — runtime state, written by the Display sheet onto <html>.
+     rem bounds at BOTH ends of the clamp so OS/browser font scaling raises the
+     floor and the ceiling with it; a px bound silently defeats it. */
+  --ayah-size: clamp(1.75rem, 1.35rem + 1.6vw, 2.75rem); /* 28px -> 44px */
+  --ayah-leading: 2.6; /* measured: Amiri Quran typo box 2.449em, ink 2.774em */
+
+  /* safe areas */
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
 }
+
+/* Text-size steps. Floor is 22px: below that the sub-features that distinguish
+   dagger alef from small waw, or one dot from two, fall under ~2px of ink. */
+:root[data-ayah-size="s"] {
+  --ayah-size: clamp(1.375rem, 1.15rem + 1.1vw, 2rem);
+}
+:root[data-ayah-size="l"] {
+  --ayah-size: clamp(2.125rem, 1.6rem + 2.1vw, 3.25rem);
+}
+:root[data-ayah-size="xl"] {
+  --ayah-size: clamp(2.5rem, 1.85rem + 2.6vw, 4rem);
+}
+/* Line-spacing steps. There is deliberately no option below 2.6 — a tighter
+   value clips the tashkeel, which is a correctness bug, not a preference. */
+:root[data-ayah-leading="spacious"] {
+  --ayah-leading: 2.9;
+}
+:root[data-ayah-leading="airy"] {
+  --ayah-leading: 3.2;
+}
+
+/* ---------------------------------------------------------------------------
+   3. DARK VALUES — warm charcoal + warm off-white, never #000/#FFF.
+   A maximum-contrast pure pair causes halation that visually welds tashkeel
+   stacks together, which is the one failure mode heavily-diacriticised Arabic
+   cannot absorb.
+
+   The block is written twice on purpose: once under the media query for the OS
+   default, once for the explicit class. You cannot put an @media inside a
+   selector list, and light-dark() would fail closed (invisible text) on iOS
+   17.0-17.4. Duplication is the reliable option. Keep the two in sync.
+   --------------------------------------------------------------------------- */
+@media (prefers-color-scheme: dark) {
+  :root:not(.light) {
+    color-scheme: dark;
+
+    --c-page: #12100e;
+    --c-surface: #1b1815;
+    --c-sunken: #0b0a09;
+    --c-dock: rgb(27 24 21 / 0.88);
+    --c-scrim: rgb(6 5 4 / 0.6);
+    --c-halo: #1d1b19;
+
+    --c-ink: #ede9e1; /* 15.68 page · 14.60 surface */
+    --c-ink-2: #a9a197; /*  7.44 page ·  6.93 surface */
+    --c-muted: #8b8379; /*  5.08 page ·  4.73 surface */
+
+    --c-line: #2a2622;
+    --c-line-strong: #6e665b; /* 3.36 page */
+
+    --c-accent: #3bc77f; /* 8.73 page; #0B0A09 glyph on it = 9.10 */
+    --c-accent-ink: #0b0a09;
+    --c-accent-quiet: #17291f;
+    --c-focus: #4bd98a;
+
+    --c-ok: #4fcb8b; /* 9.26 */
+    --c-ok-wash: rgb(79 203 139 / 0.16);
+    --c-wrong: #f08c7c; /* 7.91 */
+    --c-wrong-wash: rgb(240 140 124 / 0.18);
+    --c-missed: #dca84e; /* 8.82 */
+    --c-missed-wash: rgb(220 168 78 / 0.16);
+    --c-unheard: #8b8379;
+    --c-caret: #4bd98a;
+    --c-caret-wash: rgb(59 199 127 / 0.28);
+    --c-current-wash: rgb(237 233 225 / 0.045);
+    --c-blank: #3e382f;
+
+    --tj-ham-wasl: #84888e; /* 5.33 page · 4.96 surface */
+    --tj-laam-shamsiyah: #84888e;
+    --tj-slnt: #84888e;
+    --tj-madda-normal: #d5b94d; /* 9.83 · 9.15 */
+    --tj-madda-permissible: #e79340; /* 7.82 · 7.28 */
+    --tj-madda-obligatory: #e77357; /* 6.32 · 5.88 */
+    --tj-madda-necessary: #d86175; /* 5.32 · 4.95 */
+    --tj-ghunnah: #70c87f; /* 9.27 · 8.63 */
+    --tj-qalaqah: #648fea; /* 6.02 · 5.60 */
+    --tj-ikhfa: #bc93eb; /* 7.69 · 7.16 */
+    --tj-ikhfa-shafawi: #bc93eb;
+    --tj-iqlab: #7ecbed; /* 10.53 · 9.81 */
+    --tj-idgham-ghunnah: #02afa6; /* 6.95 · 6.47 */
+    --tj-idgham-wo-ghunnah: #02afa6;
+    --tj-idgham-shafawi: #02afa6;
+    --tj-idgham-mutajanisayn: #02afa6;
+    --tj-idgham-mutaqaribayn: #02afa6;
+    --tj-default: #a9a197;
+
+    --c-heat-0: #221f1b;
+    --c-heat-1: #1e3a2c;
+    --c-heat-2: #245640;
+    --c-heat-3: #2a7a57;
+    --c-heat-4: #3bc77f;
+  }
+}
+
+:root.dark {
+  color-scheme: dark;
+
+  --c-page: #12100e;
+  --c-surface: #1b1815;
+  --c-sunken: #0b0a09;
+  --c-dock: rgb(27 24 21 / 0.88);
+  --c-scrim: rgb(6 5 4 / 0.6);
+  --c-halo: #1d1b19;
+
+  --c-ink: #ede9e1;
+  --c-ink-2: #a9a197;
+  --c-muted: #8b8379;
+
+  --c-line: #2a2622;
+  --c-line-strong: #6e665b;
+
+  --c-accent: #3bc77f;
+  --c-accent-ink: #0b0a09;
+  --c-accent-quiet: #17291f;
+  --c-focus: #4bd98a;
+
+  --c-ok: #4fcb8b;
+  --c-ok-wash: rgb(79 203 139 / 0.16);
+  --c-wrong: #f08c7c;
+  --c-wrong-wash: rgb(240 140 124 / 0.18);
+  --c-missed: #dca84e;
+  --c-missed-wash: rgb(220 168 78 / 0.16);
+  --c-unheard: #8b8379;
+  --c-caret: #4bd98a;
+  --c-caret-wash: rgb(59 199 127 / 0.28);
+  --c-current-wash: rgb(237 233 225 / 0.045);
+  --c-blank: #3e382f;
+
+  --tj-ham-wasl: #84888e;
+  --tj-laam-shamsiyah: #84888e;
+  --tj-slnt: #84888e;
+  --tj-madda-normal: #d5b94d;
+  --tj-madda-permissible: #e79340;
+  --tj-madda-obligatory: #e77357;
+  --tj-madda-necessary: #d86175;
+  --tj-ghunnah: #70c87f;
+  --tj-qalaqah: #648fea;
+  --tj-ikhfa: #bc93eb;
+  --tj-ikhfa-shafawi: #bc93eb;
+  --tj-iqlab: #7ecbed;
+  --tj-idgham-ghunnah: #02afa6;
+  --tj-idgham-wo-ghunnah: #02afa6;
+  --tj-idgham-shafawi: #02afa6;
+  --tj-idgham-mutajanisayn: #02afa6;
+  --tj-idgham-mutaqaribayn: #02afa6;
+  --tj-default: #a9a197;
+
+  --c-heat-0: #221f1b;
+  --c-heat-1: #1e3a2c;
+  --c-heat-2: #245640;
+  --c-heat-3: #2a7a57;
+  --c-heat-4: #3bc77f;
+}
+
+:root.light {
+  color-scheme: light;
+}
+
+/* ---------------------------------------------------------------------------
+   4. TOKEN LAYER — `inline` is load-bearing. It makes the generated utilities
+   emit var(--c-…) rather than a frozen copy, so bg-page / text-ink / border-line
+   follow the cascade and the theme switch stays pure CSS.
+   Verified: `.bg-page { background-color: var(--c-page) }`.
+   --------------------------------------------------------------------------- */
+@theme inline {
+  --color-page: var(--c-page);
+  --color-surface: var(--c-surface);
+  --color-sunken: var(--c-sunken);
+  --color-dock: var(--c-dock);
+  --color-scrim: var(--c-scrim);
+  --color-halo: var(--c-halo);
+
+  --color-ink: var(--c-ink);
+  --color-ink-2: var(--c-ink-2);
+  --color-muted: var(--c-muted);
+
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+
+  --color-accent: var(--c-accent);
+  --color-accent-ink: var(--c-accent-ink);
+  --color-accent-quiet: var(--c-accent-quiet);
+  --color-focus: var(--c-focus);
+
+  --color-ok: var(--c-ok);
+  --color-ok-wash: var(--c-ok-wash);
+  --color-wrong: var(--c-wrong);
+  --color-wrong-wash: var(--c-wrong-wash);
+  --color-missed: var(--c-missed);
+  --color-missed-wash: var(--c-missed-wash);
+  --color-unheard: var(--c-unheard);
+  --color-caret: var(--c-caret);
+  --color-caret-wash: var(--c-caret-wash);
+  --color-current-wash: var(--c-current-wash);
+  --color-blank: var(--c-blank);
+
+  --color-heat-0: var(--c-heat-0);
+  --color-heat-1: var(--c-heat-1);
+  --color-heat-2: var(--c-heat-2);
+  --color-heat-3: var(--c-heat-3);
+  --color-heat-4: var(--c-heat-4);
+
+  /* Qur'anic size + leading follow the cascade, so the Display sheet is
+     CSS-only: it writes data-ayah-size / data-ayah-leading on <html> and
+     nothing re-renders. Verified emission:
+       .text-ayah { font-size: var(--ayah-size);
+                    line-height: var(--tw-leading, var(--ayah-leading)); }
+     KEEP THE NAME `--text-ayah`: VerseList.tsx already ships `text-ayah`. */
+  --text-ayah: var(--ayah-size);
+  --text-ayah--line-height: var(--ayah-leading);
+}
+
+/* ---------------------------------------------------------------------------
+   5. STATIC TOKENS
+   --------------------------------------------------------------------------- */
+@theme {
+  /* Fonts. KEEP THE NAME `--font-arabic`: VerseList.tsx already ships
+     `font-arabic`. Amiri Quran is the Qur'anic cut — single weight 400, which
+     is correct for scripture, and essentially no Latin coverage, which is why
+     UI text must never inherit it. Both faces are already loaded from Google
+     Fonts in index.html. */
+  --font-arabic: "Amiri Quran", "Scheherazade New", "Noto Naskh Arabic",
+    "SF Arabic", "Geeza Pro", "Traditional Arabic", "Sakkal Majalla", serif;
+  /* Arabic *chrome* — surah name_arabic, Arabic-Indic digits, the Arabic
+     fragments coach.ts emits into tips. Amiri Quran's 2.45em line box and
+     Qur'an-only repertoire are wrong there. */
+  --font-arabic-ui: "Scheherazade New", "Noto Naskh Arabic", "SF Arabic",
+    "Geeza Pro", serif;
+  /* system-ui on purpose: SF on iOS, Roboto on Android. It is what makes a
+     mobile shell feel native and it costs zero bytes on the critical path. */
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+
+  /* UI type scale — mobile-app sizes, tight and few. --text-micro and
+     --text-meta retire the three arbitrary text-[10px]/text-[11px] escapes. */
+  --text-micro: 0.6875rem;
+  --text-micro--line-height: 1.45;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1.5;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.55;
+  --text-lead: 1rem;
+  --text-lead--line-height: 1.5;
+  --text-title: 1.125rem;
+  --text-title--line-height: 1.35;
+  --text-metric: 2rem;
+  --text-metric--line-height: 1.05;
+
+  /* Radii — larger than a web admin panel. This is the "app" signal. */
+  --radius-word: 0.375rem;
+  --radius-field: 0.875rem;
+  --radius-card: 1.125rem;
+  --radius-sheet: 1.5rem;
+
+  /* Spacing — 4px base kept, plus the named layout constants that replace the
+     three hardcoded max-w-2xl and the literal h-16 w-16 mic box. */
+  --spacing: 0.25rem;
+  --spacing-gutter: 1.25rem;
+  --spacing-tap: 2.75rem; /* 44px — minimum target */
+  --spacing-bar: 3.5rem; /* 56px — top status bar */
+  --spacing-fab: 4.5rem; /* 72px — mic button */
+  --spacing-ring: 6rem; /* 96px — MicMeter ring box */
+  --spacing-dock: 5.5rem; /* 88px — dock height, before safe area */
+
+  /* Measure. The mushaf cap is in `em` of the Arabic itself, so it tracks both
+     the size step and the user's OS text scaling: ~560px at 28px, ~880px at
+     44px. UI prose is capped separately so English never runs to 880px. */
+  --container-mushaf: 20em;
+  --container-ui: 32rem;
+  --container-rail: 20rem;
+
+  /* Elevation */
+  --shadow-dock: 0 -1px 0 0 var(--c-line), 0 -8px 28px -12px rgb(20 17 14 / 0.18);
+  --shadow-fab: 0 6px 20px -4px rgb(14 122 74 / 0.45),
+    0 2px 6px -2px rgb(20 17 14 / 0.25);
+  --shadow-sheet: 0 -12px 40px -8px rgb(20 17 14 / 0.28);
+
+  /* Motion. Named to avoid clobbering Tailwind's built-in --ease-out. */
+  --ease-soft: cubic-bezier(0.22, 0.61, 0.36, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
+  --animate-reveal: reveal 180ms var(--ease-soft) both;
+  --animate-breathe: breathe 2.4s var(--ease-soft) infinite;
+}
+
+/* ---------------------------------------------------------------------------
+   6. KEYFRAMES — top level so they are always emitted.
+   --------------------------------------------------------------------------- */
+@keyframes reveal {
+  from {
+    opacity: 0;
+    text-shadow: 0 0 0.3em var(--color-muted);
+    color: transparent;
+  }
+  to {
+    opacity: 1;
+    text-shadow: 0 0 0 transparent;
+    color: var(--color-ink);
+  }
+}
+
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   7. BASE
+   --------------------------------------------------------------------------- */
+@layer base {
+  /* Tailwind v4 dropped v3's gray-200 border default: a bare `border` inherits
+     currentColor. There are 13 bare `border` sites (App 26,70,94,108,122,149,
+     153; LiveSession 113,124,175; TapSession 244,254,301; ProgressPanel 30) all
+     silently taking their colour from text-slate-800. This one rule fixes every
+     one of them and survives the re-theme. */
+  *,
+  ::before,
+  ::after {
+    border-color: var(--color-line);
+  }
+
+  /* Tailwind's default ring-offset-color is white and draws a halo on a dark
+     card — ProgressPanel:73 does exactly that today. */
+  * {
+    --tw-ring-offset-color: var(--color-page);
+  }
+
+  html {
+    background: var(--color-page); /* no white flash before React mounts */
+  }
+
+  body {
+    min-height: 100dvh;
+    background: var(--color-page);
+    color: var(--color-ink);
+    font-family: var(--font-ui);
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior-y: none;
+  }
+  /* Do NOT add -webkit-font-smoothing: antialiased — it thins strokes on macOS,
+     which is exactly wrong for hairline diacritics. */
+
+  /* Native controls must not render in the OS light scheme inside a dark app. */
+  input,
+  select,
+  textarea,
+  button {
+    accent-color: var(--color-accent);
+    font: inherit;
+  }
+
+  :where(a, button, [role="button"], input, select, summary, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+    border-radius: var(--radius-field);
+  }
+
+  /* Arabic is a connected script — tracking breaks the joins. Guard against a
+     global tracking utility reaching the sacred text. */
+  [dir="rtl"] {
+    letter-spacing: normal;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   8. COMPONENTS
+   --------------------------------------------------------------------------- */
+@layer components {
+  /* --- Qur'anic text. Every declaration here is a correctness guard. ------- */
+  .quran {
+    font-family: var(--font-arabic);
+    font-size: var(--ayah-size);
+    line-height: var(--ayah-leading);
+    font-weight: 400;
+    color: var(--color-ink);
+
+    font-synthesis: none; /* only w400 exists — never let the UA fake a bold */
+    letter-spacing: normal; /* tracking severs cursive joins */
+    word-spacing: normal;
+    font-variant-ligatures: normal; /* lam-alef is REQUIRED, not discretionary */
+    text-rendering: auto; /* optimizeSpeed kills kerning and shaping */
+    text-align: start; /* never justify: browsers stretch spaces, not kashida */
+    text-wrap: pretty;
+    word-break: normal; /* break-all would split a cursive run */
+    overflow-wrap: normal;
+    hyphens: none;
+    padding-block: 0.35em; /* stacks reach ~1.86em above the baseline */
+    max-inline-size: var(--container-mushaf);
+    margin-inline: auto;
+  }
+  /* Nothing on or above .quran may clip: no overflow-hidden, no truncate, no
+     line-clamp, no fixed height. It shears the tops off shadda+madda stacks. */
+
+  /* Focus tiers. Two tiers only, and both clear AA — the effect is the ratio
+     between them, never opacity. */
+  .reciting .ayah {
+    color: var(--color-ink-2);
+    transition: color 320ms var(--ease-soft);
+  }
+  .reciting .ayah-current {
+    color: var(--color-ink);
+    background: var(--color-current-wash);
+    border-radius: var(--radius-card);
+  }
+  .ayah {
+    scroll-margin-block: clamp(96px, 30vh, 240px) calc(var(--spacing-dock) + 2rem);
+  }
+
+  /* --- The correctness underlay -------------------------------------------
+     Qur'anic ink is NEVER recoloured to carry correctness. Two reasons:
+       (a) recolouring a word to `wrong` drops it from 18:1 to 6.3:1 — the app
+           would degrade the legibility of the text exactly where it wants
+           attention;
+       (b) it frees text colour to belong to tajweed alone, permanently.
+
+     The mark is drawn with layered background gradients, so the span needs no
+     border and no box-shadow. Bar STYLE is the primary channel:
+       ok       thin solid
+       sub      thick solid    ("didn't match")
+       del      thick dashed   ("not detected")
+       ungraded thin dotted, no wash   (not judged — never an accusation)
+       caret    medium solid accent
+       pending  nothing at all
+     A text-decoration underline at any usable offset would run straight through
+     kasra, small low seen (U+06E3) and small low meem (U+06ED); the padding
+     below pushes the background floor clear of them instead.
+
+     Word boundaries are spaces, so padding + background on a WORD span is
+     shaping-safe. NEVER copy this onto a tajweed run: 23% of runs begin with a
+     combining mark, and any padding, border, background, transform or
+     letter-spacing turns the run into its own shaping run and drops the leading
+     mark onto a dotted circle. */
+  .w {
+    --w-bar: 0px;
+    --w-mark: transparent;
+    --w-wash: transparent;
+    --w-pattern: linear-gradient(var(--w-mark), var(--w-mark));
+
+    background-image: var(--w-pattern),
+      linear-gradient(var(--w-wash), var(--w-wash));
+    background-repeat: repeat-x, no-repeat;
+    background-position: bottom left, center;
+    background-size: 100% var(--w-bar), 100% 100%;
+    padding-block: 0.06em 0.3em; /* pushes the bar clear of the low marks */
+    border-radius: var(--radius-word);
+    box-decoration-break: clone;
+    -webkit-box-decoration-break: clone;
+    transition: background-size 160ms var(--ease-soft);
+  }
+  .w-ok {
+    --w-bar: 0.055em;
+    --w-mark: var(--color-ok);
+    --w-wash: var(--color-ok-wash);
+  }
+  .w-sub {
+    --w-bar: 0.1em;
+    --w-mark: var(--color-wrong);
+    --w-wash: var(--color-wrong-wash);
+  }
+  .w-del {
+    --w-bar: 0.1em;
+    --w-mark: var(--color-missed);
+    --w-wash: var(--color-missed-wash);
+    --w-pattern: repeating-linear-gradient(
+      to right,
+      var(--w-mark) 0 0.34em,
+      transparent 0.34em 0.6em
+    );
+  }
+  .w-ungraded {
+    --w-bar: 0.05em;
+    --w-mark: var(--color-unheard);
+    --w-pattern: repeating-linear-gradient(
+      to right,
+      var(--w-mark) 0 0.09em,
+      transparent 0.09em 0.22em
+    );
+  }
+  .w-caret {
+    --w-bar: 0.075em;
+    --w-mark: var(--color-caret);
+    --w-wash: var(--color-caret-wash);
+  }
+
+  /* Memorize mode. Frosted, not blurred: filter:blur() on an inline span
+     creates a containing block and can clip the mark stacks, and display:none
+     would reflow the line on every reveal. text-shadow preserves exact metrics,
+     so a word revealing causes zero reflow and the line never re-wraps
+     mid-recitation. */
+  .w-veiled {
+    color: transparent;
+    text-shadow: 0 0 0.3em var(--color-muted);
+    user-select: none;
+  }
+  .w-reveal {
+    animation: var(--animate-reveal);
+  }
+
+  /* Tajweed runs stay BARE inline boxes — colour only, forever. Change
+     tajweedColor() to return `var(--tj-…)` so the theme switch reaches them;
+     an inline hex cannot respond to prefers-color-scheme. */
+  .tajweed-run {
+    display: inline;
+  }
+
+  /* Ayah badge. unicode-bidi:isolate is load-bearing: without it multi-digit
+     Arabic-Indic numerals reorder against their neighbours inside the RTL
+     paragraph. The bracket glyphs are decorative — aria-hidden them and expose
+     the number in the container's accessible name. */
+  .ayah-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    inline-size: 1.6em;
+    block-size: 1.6em;
+    font-size: 0.55em;
+    font-family: var(--font-arabic-ui);
+    color: var(--color-muted);
+    border: 1px solid var(--color-line-strong);
+    border-radius: 9999px;
+    vertical-align: middle;
+    unicode-bidi: isolate;
+  }
+  :root[data-ayah-markers="off"] .ayah-badge {
+    display: none;
+  }
+
+  /* Coaching tips mix Arabic into English and are dir="auto", so they fall
+     outside any [dir=rtl] rule and currently render in the Latin UI font. */
+  .coach :where([lang="ar"], bdi) {
+    font-family: var(--font-arabic-ui);
+    font-size: 1.15em;
+    line-height: 2;
+  }
+}
+
+/* ---------------------------------------------------------------------------
+   9. REDUCED MOTION
+   Decoration stops; STATE does not. The veil in .w-veiled is what hides the
+   word, so only its transition goes — getting this backwards breaks memorize
+   mode entirely.
+
+   This block cannot reach scrollIntoView's `behavior`, which is a JS argument.
+   Read matchMedia('(prefers-reduced-motion: reduce)') in VerseList and pass
+   behavior: reduced ? 'auto' : 'smooth'. The unconditional 'smooth' at
+   VerseList.tsx:56 is a continuous, involuntary, self-triggering scroll during
+   live follow — the single worst motion offender in the app today.
+   --------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+

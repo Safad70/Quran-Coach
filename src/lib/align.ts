@@ -2,6 +2,13 @@
 // Needleman-Wunsch / Levenshtein edit distance with backtrace, producing
 // per-word operations (match / substitution / deletion / insertion) plus WER.
 // This is the engine-agnostic correctness core, validated in the spike.
+//
+// Two modes share one DP table:
+//   align()       global — the reciter was expected to say the WHOLE reference,
+//                 so an unspoken tail is genuinely missed. Used for grading.
+//   alignPrefix() free end gaps on the reference — the hypothesis is a prefix of
+//                 what is still to come, so an unreached tail costs nothing.
+//                 Used for live following.
 
 export type OpType = 'ok' | 'sub' | 'del' | 'ins'
 
@@ -17,11 +24,11 @@ export interface AlignResult {
   S: number // substitutions (wrong word)
   D: number // deletions (skipped/missed word)
   I: number // insertions (extra word)
-  N: number // number of reference words
+  N: number // number of reference words covered by the alignment
   wer: number
 }
 
-export function align(ref: string[], hyp: string[]): AlignResult {
+function editMatrix(ref: string[], hyp: string[]): number[][] {
   const n = ref.length
   const m = hyp.length
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
@@ -33,10 +40,13 @@ export function align(ref: string[], hyp: string[]): AlignResult {
       dp[i][j] = Math.min(dp[i - 1][j - 1] + cost, dp[i - 1][j] + 1, dp[i][j - 1] + 1)
     }
   }
+  return dp
+}
 
+function backtrace(dp: number[][], ref: string[], hyp: string[], endI: number, endJ: number): AlignResult {
   const ops: Op[] = []
-  let i = n
-  let j = m
+  let i = endI
+  let j = endJ
   let M = 0
   let S = 0
   let D = 0
@@ -69,7 +79,32 @@ export function align(ref: string[], hyp: string[]): AlignResult {
   }
   ops.reverse()
 
-  const N = n
+  const N = endI
   const wer = N ? (S + D + I) / N : 0
   return { ops, M, S, D, I, N, wer }
+}
+
+export function align(ref: string[], hyp: string[]): AlignResult {
+  return backtrace(editMatrix(ref, hyp), ref, hyp, ref.length, hyp.length)
+}
+
+/**
+ * Alignment with FREE END GAPS on the reference: the hypothesis is treated as a
+ * prefix of `ref`, and reference words past the end of the alignment are simply
+ * not reached (no deletion cost). `N` reports how many reference words the
+ * hypothesis actually covered.
+ *
+ * Ties are broken toward the LONGEST reference prefix. This matters: when a live
+ * segment starts mid-phrase, "two substitutions" and "two deletions then two
+ * matches" cost the same, and only the longer reading recovers the reciter's
+ * true position. A minimum-cost prefix can never end in a deletion (dropping it
+ * would cost less), so preferring the longer prefix never invents trailing
+ * misses.
+ */
+export function alignPrefix(ref: string[], hyp: string[]): AlignResult {
+  const dp = editMatrix(ref, hyp)
+  const m = hyp.length
+  let best = 0
+  for (let i = 1; i <= ref.length; i++) if (dp[i][m] <= dp[best][m]) best = i
+  return backtrace(dp, ref, hyp, best, m)
 }

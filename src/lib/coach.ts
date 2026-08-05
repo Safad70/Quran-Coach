@@ -83,7 +83,7 @@ export function buildCoaching(
   const realMistakes = dels.length + subs.length + realExtras.length
   const headline =
     realMistakes === 0
-      ? 'Mā shāʾ Allāh — every word matched the verse. ✅'
+      ? 'Mā shāʾ Allāh — every word matched the verse.'
       : `You recited ${stats.M} of ${stats.N} words correctly (${pct}%). A few things to polish:`
 
   let hedge: string | undefined

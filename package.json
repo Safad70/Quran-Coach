@@ -8,7 +8,13 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "npm run test:follow && npm run test:progress && npm run test:tajweed && npm run test:coach",
+    "test:tajweed": "node scripts/run-spike.mjs spike/tajweed_test.ts",
+    "test:follow": "node scripts/run-spike.mjs spike/follow_test.ts",
+    "test:progress": "node scripts/run-spike.mjs spike/progress_test.ts",
+    "test:coach": "node scripts/run-spike.mjs spike/coach_test.ts",
+    "test:locate": "node scripts/run-spike.mjs spike/locate_test.ts"
   },
   "dependencies": {
     "react": "^19.2.7",

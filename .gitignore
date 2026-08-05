@@ -12,6 +12,10 @@ node_modules/
 .next/
 out/
 dist/
+.tmp-test/
+
+# wrangler local state — its caches can contain dev-time env values
+.wrangler/
 
 # python
 __pycache__/
