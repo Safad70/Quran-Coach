@@ -22,7 +22,7 @@
 
 import { alignPrefix, type Op } from './align'
 import { hypTokens, normalizeAr } from './normalize'
-import type { Verse } from './quran'
+import { ayahOf, type Verse } from './quran'
 
 export type WordStatus = 'ok' | 'sub' | 'del'
 
@@ -58,8 +58,6 @@ const WINDOW_SLACK = 6
 /** Leading deletions forgiven as "unheard" immediately after a re-anchor. */
 const SOFT_SKIP_MAX = 3
 
-const ayahOf = (v: Verse) => Number(v.verse_key.split(':')[1])
-
 /** Whole surah as a single word stream — the reciter doesn't stop at ayah ends. */
 export function flattenVerses(verses: Verse[]): FlatWord[] {
   const out: FlatWord[] = []
@@ -82,6 +80,12 @@ export class Follower {
   private cursor = 0
   private softAllow = 0
 
+  // Each tick re-transcribes the whole current segment, so identical transcripts
+  // back to back (a pausing reciter) are the common case. Returning the SAME
+  // state object lets React's setState bail out and skip the render entirely.
+  private cachedKey: string | null = null
+  private cached: FollowState | null = null
+
   constructor(readonly words: FlatWord[]) {
     this.status = new Array(words.length).fill(undefined)
     this.ungraded = new Array(words.length).fill(false)
@@ -98,22 +102,30 @@ export class Follower {
     }
   }
 
+  /** The current picture, unchanged — reused so render layers can bail out. */
+  private held(): FollowState {
+    return (this.cached ??= this.state())
+  }
+
   /** Fold one partial transcript of the current segment into the picture. */
   ingest(text: string): FollowState {
     const hyp = hypTokens(text)
 
-    // Everything from the anchor on is provisional: this segment's audio is
-    // re-transcribed in full each tick, so recompute rather than accumulate.
-    for (let i = this.anchor; i < this.status.length; i++) {
-      this.status[i] = undefined
-      this.ungraded[i] = false
-      this.heard[i] = undefined
-    }
-    if (hyp.length === 0) return this.state()
+    // No usable words (silence, or pure Whisper filler): the transcript holds
+    // no information, so KEEP the previous picture. Wiping here would blank a
+    // whole segment's confirmed marks on every noisy tick — and permanently, if
+    // it was the last tick before the session ended.
+    if (hyp.length === 0) return this.held()
+    // Space-joined so token boundaries stay in the key — [ab,c] and [a,bc]
+    // must not collide (Whisper re-spaces Arabic clitics between ticks, and
+    // the re-split can align differently). A visible separator, deliberately:
+    // an invisible control character here would be a trap for the next editor.
+    const key = hyp.join(' ')
+    if (this.cached && this.cachedKey === key) return this.cached
 
     const windowEnd = Math.min(this.words.length, this.anchor + hyp.length + WINDOW_SLACK)
     const win = this.words.slice(this.anchor, windowEnd)
-    if (win.length === 0) return this.state()
+    if (win.length === 0) return this.held()
 
     // Prefix alignment, not global: the words after the cursor haven't been
     // recited yet, so they must cost nothing rather than register as misses.
@@ -126,8 +138,7 @@ export class Follower {
     const said: (string | undefined)[] = new Array(win.length).fill(undefined)
     let pos = 0
     let lastOk = -1
-    let leadingDel = 0
-    let seenOk = false
+    let firstOk = -1
 
     for (const op of res.ops) {
       if (op.type === 'ins') continue // extra words consume no reference position
@@ -135,33 +146,47 @@ export class Follower {
         provisional[pos] = 'ok'
         said[pos] = op.hyp
         lastOk = pos
-        seenOk = true
+        if (firstOk < 0) firstOk = pos
       } else if (op.type === 'sub') {
         provisional[pos] = 'sub'
         said[pos] = op.hyp
       } else {
         provisional[pos] = 'del'
-        if (!seenOk) leadingDel++
       }
       pos++
     }
 
     // Nothing in the window matched: we're lost (garbled audio, or the reciter
-    // jumped). Hold position rather than guessing.
-    if (lastOk < 0) return this.state()
+    // jumped). Hold position — and the previous picture — rather than guessing.
+    if (lastOk < 0) return this.held()
 
-    const softSkip = Math.min(leadingDel, this.softAllow)
+    // Only now that the transcript proved usable is the provisional region
+    // rewritten; the early returns above never destroy confirmed marks.
+    for (let i = this.anchor; i < this.status.length; i++) {
+      this.status[i] = undefined
+      this.ungraded[i] = false
+      this.heard[i] = undefined
+    }
+
+    // Forgive leading deletions by OP TYPE, not position: a sub before the
+    // first match is a word actually heard (wrong) and stays graded; only
+    // deletions — the shape a handover gap actually produces — are excused.
+    let forgiven = 0
     for (let p = 0; p <= lastOk; p++) {
       const i = this.anchor + p
-      if (p < softSkip) {
+      if (p < firstOk && provisional[p] === 'del' && forgiven < this.softAllow) {
         this.ungraded[i] = true
+        forgiven++
       } else {
         this.status[i] = provisional[p]
         this.heard[i] = said[p]
       }
     }
     this.cursor = this.anchor + lastOk + 1
-    return this.state()
+
+    this.cachedKey = key
+    this.cached = this.state()
+    return this.cached
   }
 
   /**
@@ -177,13 +202,18 @@ export class Follower {
     }
     this.anchor = this.cursor
     this.softAllow = soft ? SOFT_SKIP_MAX : 0
-    return this.state()
+    // The next segment's first transcript may repeat the previous one's text —
+    // the cache must not answer for it across an anchor move.
+    this.cachedKey = null
+    this.cached = this.state()
+    return this.cached
   }
 
   /** Ayah the reciter is currently in (clamped at the end of the surah). */
   currentAyah(): number {
     if (!this.words.length) return 1
-    return this.words[Math.min(this.cursor, this.words.length - 1)].ayah
+    // in range: index is clamped to [0, words.length - 1] and non-empty checked above
+    return this.words[Math.min(this.cursor, this.words.length - 1)]!.ayah
   }
 
   /** True when the cursor sits exactly on an ayah's first word — a safe place
@@ -191,7 +221,8 @@ export class Follower {
   atAyahStart(): boolean {
     const c = this.cursor
     if (c <= 0 || c >= this.words.length) return false
-    return this.words[c].ayah !== this.words[c - 1].ayah
+    // in range: 0 < c < words.length checked above
+    return this.words[c]!.ayah !== this.words[c - 1]!.ayah
   }
 
   stats(): FollowStats {

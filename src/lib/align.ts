@@ -32,12 +32,15 @@ function editMatrix(ref: string[], hyp: string[]): number[][] {
   const n = ref.length
   const m = hyp.length
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array<number>(m + 1).fill(0))
-  for (let i = 0; i <= n; i++) dp[i][0] = i
-  for (let j = 0; j <= m; j++) dp[0][j] = j
+  for (let i = 0; i <= n; i++) dp[i]![0] = i
+  for (let j = 0; j <= m; j++) dp[0]![j] = j
   for (let i = 1; i <= n; i++) {
+    // in range: dp has n+1 rows of m+1 entries, built just above
+    const prev = dp[i - 1]!
+    const row = dp[i]!
     for (let j = 1; j <= m; j++) {
       const cost = ref[i - 1] === hyp[j - 1] ? 0 : 1
-      dp[i][j] = Math.min(dp[i - 1][j - 1] + cost, dp[i - 1][j] + 1, dp[i][j - 1] + 1)
+      row[j] = Math.min(prev[j - 1]! + cost, prev[j]! + 1, row[j - 1]! + 1)
     }
   }
   return dp
@@ -54,7 +57,9 @@ function backtrace(dp: number[][], ref: string[], hyp: string[], endI: number, e
   while (i > 0 || j > 0) {
     if (i > 0 && j > 0) {
       const cost = ref[i - 1] === hyp[j - 1] ? 0 : 1
-      if (dp[i][j] === dp[i - 1][j - 1] + cost) {
+      // in range: 0 < i <= endI <= ref.length, 0 < j <= endJ <= hyp.length, and
+      // dp is the (ref.length+1) x (hyp.length+1) matrix from editMatrix
+      if (dp[i]![j] === dp[i - 1]![j - 1]! + cost) {
         if (cost === 0) {
           ops.push({ type: 'ok', ref: ref[i - 1], hyp: hyp[j - 1] })
           M++
@@ -67,7 +72,7 @@ function backtrace(dp: number[][], ref: string[], hyp: string[], endI: number, e
         continue
       }
     }
-    if (i > 0 && dp[i][j] === dp[i - 1][j] + 1) {
+    if (i > 0 && dp[i]![j] === dp[i - 1]![j]! + 1) {
       ops.push({ type: 'del', ref: ref[i - 1] })
       D++
       i--
@@ -105,6 +110,7 @@ export function alignPrefix(ref: string[], hyp: string[]): AlignResult {
   const dp = editMatrix(ref, hyp)
   const m = hyp.length
   let best = 0
-  for (let i = 1; i <= ref.length; i++) if (dp[i][m] <= dp[best][m]) best = i
+  // in range: dp has ref.length+1 rows of hyp.length+1 entries, and best <= i
+  for (let i = 1; i <= ref.length; i++) if (dp[i]![m]! <= dp[best]![m]!) best = i
   return backtrace(dp, ref, hyp, best, m)
 }

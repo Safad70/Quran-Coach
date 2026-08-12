@@ -12,9 +12,6 @@ const API = 'https://api.quran.com/api/v4'
 const VERSE_FIELDS =
   'fields=text_imlaei,text_uthmani,text_uthmani_tajweed&words=true&word_fields=text_uthmani,text_imlaei'
 
-/** Word-by-word recitation audio lives here; `audio_url` is a relative path. */
-const WORD_AUDIO_BASE = 'https://audio.qurancdn.com/'
-
 export interface Chapter {
   id: number
   name_simple: string
@@ -31,7 +28,6 @@ export interface Word {
   translation?: string
   /** e.g. "bis'mi" */
   transliteration?: string
-  audioUrl?: string
 }
 
 export interface Verse {
@@ -42,6 +38,43 @@ export interface Verse {
   words: Word[]
   /** Present only when a translation was requested. */
   translation?: string
+}
+
+/** Ayah number of a verse — `"2:255"` → 255. */
+export const ayahOf = (v: Verse) => Number(v.verse_key.split(':')[1])
+
+// What the API actually sends, typed as consumed. These exist so a Quran.com
+// shape change becomes a compile error at this boundary instead of NaN or a
+// blank gloss surfacing somewhere far away in the UI.
+interface ApiWord {
+  char_type_name: string
+  position: number
+  text_uthmani?: string
+  text_imlaei?: string
+  translation?: { text?: string }
+  transliteration?: { text?: string }
+}
+
+interface ApiVerse {
+  verse_key: string
+  text_imlaei: string
+  text_uthmani: string
+  text_uthmani_tajweed?: string
+  words: ApiWord[]
+  translations?: Array<{ text?: string }>
+}
+
+interface ApiChapter {
+  id: number
+  name_simple: string
+  name_arabic: string
+  translated_name?: { name?: string }
+  verses_count: number
+}
+
+interface ApiVersesPage {
+  verses: ApiVerse[]
+  pagination?: { next_page?: number | null; total_pages?: number }
 }
 
 export interface TranslationOption {
@@ -79,15 +112,15 @@ export function cleanTranslation(html: string): string {
     .trim()
 }
 
-function mapVerse(v: Record<string, any>): Verse {
-  const translation = Array.isArray(v.translations) && v.translations.length ? v.translations[0]?.text : undefined
+function mapVerse(v: ApiVerse): Verse {
+  const translation = v.translations?.[0]?.text
   return {
     verse_key: v.verse_key,
     text_imlaei: v.text_imlaei,
     text_uthmani: v.text_uthmani,
     text_uthmani_tajweed: v.text_uthmani_tajweed ?? v.text_uthmani,
     translation: typeof translation === 'string' ? cleanTranslation(translation) : undefined,
-    words: (v.words as Record<string, any>[])
+    words: v.words
       .filter((w) => w.char_type_name === 'word')
       .map((w) => ({
         position: w.position,
@@ -95,7 +128,6 @@ function mapVerse(v: Record<string, any>): Verse {
         text_imlaei: w.text_imlaei ?? '',
         translation: w.translation?.text || undefined,
         transliteration: w.transliteration?.text || undefined,
-        audioUrl: w.audio_url ? WORD_AUDIO_BASE + w.audio_url : undefined,
       })),
   }
 }
@@ -103,8 +135,8 @@ function mapVerse(v: Record<string, any>): Verse {
 export async function getChapters(): Promise<Chapter[]> {
   const res = await fetch(`${API}/chapters?language=en`)
   if (!res.ok) throw new Error(`chapters: HTTP ${res.status}`)
-  const data = await res.json()
-  return (data.chapters as Record<string, any>[]).map((c) => ({
+  const data = (await res.json()) as { chapters: ApiChapter[] }
+  return data.chapters.map((c) => ({
     id: c.id,
     name_simple: c.name_simple,
     name_arabic: c.name_arabic,
@@ -115,26 +147,43 @@ export async function getChapters(): Promise<Chapter[]> {
 
 const translationParam = (id?: number) => (id ? `&translations=${id}` : '')
 
-export async function getVerse(verseKey: string, translationId?: number): Promise<Verse> {
-  const res = await fetch(`${API}/verses/by_key/${verseKey}?${VERSE_FIELDS}&language=en${translationParam(translationId)}`)
-  if (!res.ok) throw new Error(`verse ${verseKey}: HTTP ${res.status}`)
-  return mapVerse((await res.json()).verse)
-}
+// Quran text is immutable, so a fetched surah never goes stale: toggling the
+// translation back, or revisiting a surah, should be instant and free.
+const surahCache = new Map<string, Verse[]>()
 
-// Whole surah, paginated (per_page max 50).
-export async function getChapterVerses(chapter: number, translationId?: number): Promise<Verse[]> {
-  const out: Verse[] = []
-  let page = 1
-  for (;;) {
+// Whole surah, paginated (per_page max 50). Page 1 reveals total_pages, and the
+// rest are fetched concurrently — Al-Baqarah is 6 pages, and serially that was
+// 2-5 s of "Loading surah…" on mobile.
+export async function getChapterVerses(chapter: number, translationId?: number, signal?: AbortSignal): Promise<Verse[]> {
+  const cacheKey = `${chapter}:${translationId ?? 0}`
+  const cached = surahCache.get(cacheKey)
+  if (cached) return cached
+
+  const fetchPage = async (page: number): Promise<ApiVersesPage> => {
     const res = await fetch(
       `${API}/verses/by_chapter/${chapter}?${VERSE_FIELDS}&language=en${translationParam(translationId)}&per_page=50&page=${page}`,
+      { signal },
     )
     if (!res.ok) throw new Error(`chapter ${chapter}: HTTP ${res.status}`)
-    const data = await res.json()
-    for (const v of data.verses as Record<string, any>[]) out.push(mapVerse(v))
-    const next = data.pagination?.next_page
-    if (!next) break
-    page = next
+    return (await res.json()) as ApiVersesPage
   }
-  return out
+
+  const first = await fetchPage(1)
+  const pages = [first]
+  const totalPages = first.pagination?.total_pages
+  if (totalPages && totalPages > 1) {
+    pages.push(...(await Promise.all(Array.from({ length: totalPages - 1 }, (_, i) => fetchPage(i + 2)))))
+  } else {
+    // total_pages missing (API variance): fall back to walking next_page.
+    let next = first.pagination?.next_page
+    while (next) {
+      const p = await fetchPage(next)
+      pages.push(p)
+      next = p.pagination?.next_page
+    }
+  }
+
+  const verses = pages.flatMap((p) => p.verses.map(mapVerse))
+  surahCache.set(cacheKey, verses)
+  return verses
 }

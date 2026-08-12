@@ -7,22 +7,13 @@
     <title>Quran Recitation Coach</title>
 
     <!--
-      Qur'anic text needs a real naskh font. src/index.css has always asked for
-      Amiri / Scheherazade, but nothing ever loaded them and none is a system font
-      on Windows, macOS, Android or iOS — so the text was falling all the way
-      through to Times New Roman, which positions tashkeel poorly and lacks the
-      Qur'anic marks (superscript alef, waqf signs) entirely.
-
-      Amiri Quran is the Qur'anic cut of Amiri and covers U+0600-06FF including
-      those marks. Loaded from Google Fonts because no binary assets are committed;
-      `display=swap` means a slow font never blocks reading.
+      Qur'anic text needs a real naskh font (Amiri Quran covers U+0600-06FF
+      including superscript alef and waqf signs; no OS ships one). The faces are
+      self-hosted via @fontsource imports in src/main.tsx — binaries live in
+      node_modules, not git, and nothing is fetched from a third party at
+      runtime. font-display: swap is set by @fontsource, so a slow font never
+      blocks reading.
     -->
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Scheherazade+New:wght@400;600&display=swap"
-      rel="stylesheet"
-    />
   </head>
   <body>
     <div id="root"></div>

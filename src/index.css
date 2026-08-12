@@ -550,6 +550,16 @@
     scroll-margin-block: clamp(96px, 30vh, 240px) calc(var(--spacing-dock) + 2rem);
   }
 
+  /* Free virtualization: the browser skips layout and paint for offscreen
+     ayat (Al-Baqarah renders ~20k spans) and still supports find-in-page and
+     scrollIntoView. The intrinsic-size estimate only steadies the scrollbar;
+     it does not clip — content-visibility is not overflow-hidden, so shadda
+     stacks are safe. */
+  .ayah-row {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 6rem;
+  }
+
   /* --- The correctness underlay -------------------------------------------
      Qur'anic ink is NEVER recoloured to carry correctness. Two reasons:
        (a) recolouring a word to `wrong` drops it from 18:1 to 6.3:1 — the app

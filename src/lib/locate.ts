@@ -60,9 +60,10 @@ export async function fetchCorpus(signal?: AbortSignal): Promise<CorpusVerse[]> 
   if (!res.ok) throw new Error(`quran corpus: HTTP ${res.status}`)
   const data = (await res.json()) as { verses: Array<{ verse_key: string; text_imlaei: string }> }
   return data.verses.map((v) => {
+    // verse_key is always "surah:ayah", so both parts are present
     const [surah, ayah] = v.verse_key.split(':').map(Number)
     const norm = normalizeAr(v.text_imlaei)
-    return { surah, ayah, tokens: norm ? norm.split(' ') : [] }
+    return { surah: surah!, ayah: ayah!, tokens: norm ? norm.split(' ') : [] }
   })
 }
 
@@ -73,7 +74,7 @@ export function buildIndex(verses: CorpusVerse[]): QuranIndex {
 
   for (let vi = 0; vi < verses.length; vi++) {
     verseStart[vi] = tokens.length
-    for (const t of verses[vi].tokens) {
+    for (const t of verses[vi]!.tokens) {
       tokens.push(t)
       verseOf.push(vi)
     }
@@ -123,7 +124,9 @@ export function locate(index: QuranIndex, text: string, limit = 5): LocateHit[] 
   // confidence depends on.
   const bestByVerse = new Map<number, LocateHit>()
   for (const [start] of ranked) {
-    const vi = index.verseOf[start]
+    // in range: every voted start is a valid token position, and verseOf has one
+    // entry per token
+    const vi = index.verseOf[start]!
     const verse = index.verses[vi]
     if (!verse) continue
 
@@ -137,7 +140,7 @@ export function locate(index: QuranIndex, text: string, limit = 5): LocateHit[] 
     bestByVerse.set(vi, {
       surah: verse.surah,
       ayah: verse.ayah,
-      wordOffset: start - index.verseStart[vi],
+      wordOffset: start - index.verseStart[vi]!, // in range: vi is a valid verse index
       score,
       confidence: 'low',
     })
@@ -145,15 +148,16 @@ export function locate(index: QuranIndex, text: string, limit = 5): LocateHit[] 
 
   const top = [...bestByVerse.values()].sort((a, b) => b.score - a.score).slice(0, limit)
   if (top.length === 0) return []
+  const first = top[0]! // in range: non-empty checked above
 
   // Confidence needs a good match AND separation from the runner-up: a perfect
   // match on a phrase that recurs verbatim elsewhere is still ambiguous.
-  const margin = top.length > 1 ? top[0].score - top[1].score : 1
+  const margin = top.length > 1 ? first.score - top[1]!.score : 1
   const enoughWords = hyp.length >= 5
-  top[0].confidence =
-    top[0].score >= 0.85 && enoughWords && margin >= 0.15
+  first.confidence =
+    first.score >= 0.85 && enoughWords && margin >= 0.15
       ? 'high'
-      : top[0].score >= 0.6 && enoughWords
+      : first.score >= 0.6 && enoughWords
         ? 'medium'
         : 'low'
   return top

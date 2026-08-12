@@ -15,7 +15,6 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 
 export interface Recording {
   blob: Blob
-  url: string
   durationMs: number
 }
 
@@ -43,6 +42,10 @@ export function useRecorder() {
   const [error, setError] = useState<string | null>(null)
 
   const streamRef = useRef<MediaStream | null>(null)
+  // Both guards are refs, not state: they must be readable synchronously inside
+  // the same tick that sets them, before React has re-rendered anything.
+  const startingRef = useRef(false)
+  const disposedRef = useRef(false)
   const mediaRef = useRef<MediaRecorder | null>(null)
   const chunksRef = useRef<Blob[]>([])
   const startedAtRef = useRef(0)
@@ -112,7 +115,7 @@ export function useRecorder() {
       const finish = finishRef.current
       finishRef.current = null
       const blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' })
-      finish?.({ blob, url: URL.createObjectURL(blob), durationMs: Date.now() - startedAtRef.current })
+      finish?.({ blob, durationMs: Date.now() - startedAtRef.current })
       releaseWaiters() // a flush pending at stop() must not hang its caller
     }
 
@@ -127,9 +130,22 @@ export function useRecorder() {
    * won't reflect this call until the next render.
    */
   const start = useCallback(async (): Promise<boolean> => {
+    // Synchronous re-entrancy guard: every caller's own "am I running?" flag
+    // only flips after this await, so a double-tap would otherwise acquire two
+    // streams and orphan the first with its tracks still live (mic light stuck
+    // on until the tab closes).
+    if (startingRef.current || streamRef.current) return false
+    startingRef.current = true
     setError(null)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true })
+      // The permission prompt is non-modal: the component may have unmounted
+      // (surah switch, mode toggle) while it was open. A stream acquired for a
+      // dead instance must be released here — nothing else ever will.
+      if (disposedRef.current) {
+        stream.getTracks().forEach((t) => t.stop())
+        return false
+      }
       streamRef.current = stream
       startedAtRef.current = Date.now()
       startSegment(stream)
@@ -139,27 +155,39 @@ export function useRecorder() {
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not access the microphone')
       return false
+    } finally {
+      startingRef.current = false
     }
   }, [startSegment, startMetering])
+
+  const releaseStream = useCallback(() => {
+    stopMetering()
+    streamRef.current?.getTracks().forEach((t) => t.stop())
+    streamRef.current = null
+    setRecording(false)
+  }, [stopMetering])
 
   const stop = useCallback((): Promise<Recording> => {
     return new Promise((resolve, reject) => {
       const mr = mediaRef.current
       if (!mr || mr.state === 'inactive') {
-        // Without this guard the promise never settles and the caller hangs forever
+        // No recorder to flush — but the mic may still be live: a cycle()
+        // handover is exactly this state (mr.stop() already called, onstop not
+        // yet fired). Release the stream unconditionally, or a Stop tapped in
+        // that window leaves the mic hot while the UI shows idle; cycle()
+        // re-checks streamRef before restarting a segment.
+        releaseStream()
+        // Without the rejection the promise never settles and the caller hangs
         reject(new Error('No active recording'))
         return
       }
       finishRef.current = (rec) => {
-        stopMetering()
-        streamRef.current?.getTracks().forEach((t) => t.stop())
-        streamRef.current = null
-        setRecording(false)
+        releaseStream()
         resolve(rec)
       }
       mr.stop()
     })
-  }, [stopMetering])
+  }, [releaseStream])
 
   /** Everything recorded in the current segment, as a self-contained clip. */
   const snapshot = useCallback(async (): Promise<Snapshot | null> => {
@@ -192,24 +220,30 @@ export function useRecorder() {
       finishRef.current = () => resolve()
       mr.stop()
     })
+    // stop() (or unmount) may have released the mic while the segment flushed —
+    // restarting then would silently record on a stream the UI believes is dead.
+    if (streamRef.current !== stream || disposedRef.current) return
     startSegment(stream)
   }, [startSegment])
 
-  const segmentAgeMs = useCallback(() => (segStartedAtRef.current ? Date.now() - segStartedAtRef.current : 0), [])
-
   // Leaving the page mid-session must not leave the mic light on.
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Re-arm on every setup: StrictMode (dev) runs mount effects as
+    // setup → cleanup → setup, and a ref survives that simulated cycle — without
+    // this line the flag stays true and every start() silently discards the
+    // stream it just acquired, killing all recording in dev.
+    disposedRef.current = false
+    return () => {
+      disposedRef.current = true
       cancelAnimationFrame(rafRef.current)
       const ctx = audioCtxRef.current
       if (ctx && ctx.state !== 'closed') void ctx.close()
       streamRef.current?.getTracks().forEach((t) => t.stop())
       streamRef.current = null
-    },
-    [],
-  )
+    }
+  }, [])
 
-  return { recording, error, start, stop, snapshot, cycle, segmentAgeMs, levelRef }
+  return { recording, error, start, stop, snapshot, cycle, levelRef }
 }
 
 export type RecorderApi = ReturnType<typeof useRecorder>

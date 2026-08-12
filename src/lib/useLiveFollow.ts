@@ -11,13 +11,34 @@ import { Follower, type FlatWord, type FollowState } from './follow'
 import type { Transcriber } from './transcriber'
 import type { RecorderApi } from './useRecorder'
 
-/** Target gap between transcription passes. */
-const TICK_MS = 1800
+// LATENCY BUDGET — time from saying a word to seeing it marked:
+//
+//   wait for the next tick        0 … TICK_MS      (avg TICK_MS / 2)
+// + round trip                    upload + Groq + response
+// = what the reciter actually feels
+//
+// Both terms are driven by the constants below, and the second one is the
+// non-obvious half: each tick re-uploads the WHOLE current segment (it has to —
+// WebM cluster timecodes are absolute, so a sliding window would decode as a
+// mostly-silent file), which means a long segment makes every request slower and
+// heavier right when the reciter is deepest into it.
+//
+// So the two levers work together: tick more often AND keep segments short, or
+// the extra ticks just re-upload more audio. Audio-seconds sent per second of
+// recitation is (mean segment length / TICK_MS), which is why halving both
+// roughly halves the latency for only ~15% more transcription volume:
+//
+//   before  mean ~6 s / 1.8 s  = 3.3x realtime, ~2.0 s felt delay
+//   now     mean ~3 s / 0.8 s  = 3.8x realtime, ~0.9 s felt delay
+
+/** Floor on the gap between passes, not a fixed cadence: the loop is sequential,
+ *  so on a slow link it simply paces itself to the round trip. */
+const TICK_MS = 800
 
 /** Prefer to start a fresh audio segment once one gets this long… */
-const SEGMENT_TARGET_MS = 12_000
+const SEGMENT_TARGET_MS = 6_000
 /** …and force it at this point, wherever the reciter happens to be. */
-const SEGMENT_MAX_MS = 25_000
+const SEGMENT_MAX_MS = 12_000
 
 /** Transient failures are normal (429s, flaky mobile data); only surface a run. */
 const ERRORS_BEFORE_SURFACING = 3
@@ -47,6 +68,10 @@ export function useLiveFollow(words: FlatWord[], transcriber: Transcriber, recor
 
   const followerRef = useRef<Follower | null>(null)
   const runningRef = useRef(false)
+  // Guards the async gap inside start(): runningRef only flips after the mic is
+  // acquired, so without this a second tap during the permission prompt would
+  // build a second Follower and race the first loop.
+  const startingRef = useRef(false)
   const abortRef = useRef<AbortController | null>(null)
   const failuresRef = useRef(0)
 
@@ -71,7 +96,8 @@ export function useLiveFollow(words: FlatWord[], transcriber: Transcriber, recor
   }, [])
 
   const start = useCallback(async () => {
-    if (runningRef.current) return
+    if (runningRef.current || startingRef.current) return
+    startingRef.current = true
     const follower = new Follower(wordsRef.current)
     followerRef.current = follower
     failuresRef.current = 0
@@ -81,8 +107,11 @@ export function useLiveFollow(words: FlatWord[], transcriber: Transcriber, recor
 
     // Must use the return value: the recorder's `recording`/`error` state is not
     // visible on this ref until React re-renders, so a denied mic would look
-    // like a successful start and leave the session stuck "listening".
+    // like a successful start and leave the session stuck "listening". A false
+    // also covers unmount-during-prompt: the recorder detects its own disposal
+    // and refuses to begin, so the loop below never starts on a dead instance.
     const began = await recorderRef.current.start()
+    startingRef.current = false
     if (!began) return
 
     runningRef.current = true

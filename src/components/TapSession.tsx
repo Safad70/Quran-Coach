@@ -5,10 +5,13 @@ import { buildCoaching, type Coaching } from '../lib/coach'
 import type { WordStatus } from '../lib/follow'
 import { hypTokens, normalizeAr } from '../lib/normalize'
 import type { SessionResult } from '../lib/progress'
-import type { Verse } from '../lib/quran'
+import { ayahOf, type Verse } from '../lib/quran'
 import { parseTajweedWords } from '../lib/tajweed'
-import { GroqProxyTranscriber, type TranscriptResult } from '../lib/transcriber'
+import { defaultTranscriber, type TranscriptResult } from '../lib/transcriber'
+import { useBankOnce } from '../lib/useBankOnce'
 import { useRecorder } from '../lib/useRecorder'
+import ResultsCard, { CoachingTips } from './ResultsCard'
+import StickyControlBar from './StickyControlBar'
 import VerseList, { type RenderAyah } from './VerseList'
 
 // Tap-per-ayah mode: one continuous recording, a tap to mark each ayah boundary,
@@ -18,8 +21,6 @@ import VerseList, { type RenderAyah } from './VerseList'
 // it makes exactly one transcription request per ayah instead of one every couple
 // of seconds, and it never needs to guess where the reciter is.
 
-const transcriber = new GroqProxyTranscriber()
-
 interface Props {
   verses: Verse[]
   surah: number
@@ -28,10 +29,14 @@ interface Props {
   showTranslation: boolean
   /** Scroll to and highlight this ayah when idle (a "find my place" jump). */
   focusAyah?: number | null
+  /** Bump to re-fire the jump scroll even for the same ayah. */
+  focusNonce?: number
+  /** The jump was acted on (a session started) — the owner can clear it. */
+  onFocusConsumed?: () => void
+  /** Element under the header that the sticky control bar portals into. */
+  controlsHost: HTMLElement | null
   onSessionComplete: (r: SessionResult) => void
 }
-
-const ayahOf = (v: Verse) => Number(v.verse_key.split(':')[1])
 
 function ayahRefWords(v: Verse) {
   return v.words
@@ -56,7 +61,7 @@ async function transcribeMaybeChunked(
   } catch {
     chunks = []
   }
-  if (chunks.length <= 1) return transcriber.transcribe(blob)
+  if (chunks.length <= 1) return defaultTranscriber.transcribe(blob)
   const texts: string[] = []
   let dur = 0
   let lp = 0
@@ -64,7 +69,7 @@ async function transcribeMaybeChunked(
   for (let i = 0; i < chunks.length; i++) {
     onProgress(`piece ${i + 1}/${chunks.length}…`)
     try {
-      const r = await transcriber.transcribe(chunks[i].blob)
+      const r = await defaultTranscriber.transcribe(chunks[i]!.blob) // in range: i < chunks.length
       texts.push(r.text)
       if (r.durationSec) dur += r.durationSec
       if (r.avgLogprob != null) {
@@ -99,6 +104,9 @@ export default function TapSession({
   showTajweed,
   showTranslation,
   focusAyah,
+  focusNonce,
+  onFocusConsumed,
+  controlsHost,
   onSessionComplete,
 }: Props) {
   const { recording, error: micError, start, stop } = useRecorder()
@@ -121,12 +129,27 @@ export default function TapSession({
     setErr(null)
   }, [surah])
 
+  // Once recording starts, a pending "find my place" jump has been acted on.
+  useEffect(() => {
+    if (recording) onFocusConsumed?.()
+  }, [recording, onFocusConsumed])
+
+  // The per-verse work that never changes during a session — reference words,
+  // tajweed parsing — happens once per surah, not once per grading pass.
+  const base = useMemo(
+    () =>
+      verses.map((v) => ({
+        a: ayahOf(v),
+        ref: ayahRefWords(v),
+        tajweed: parseTajweedWords(v.text_uthmani_tajweed),
+        translation: v.translation,
+      })),
+    [verses],
+  )
+
   const views = useMemo<AyahView[]>(
     () =>
-      verses.map((v) => {
-        const a = ayahOf(v)
-        const ref = ayahRefWords(v)
-        const tajweed = parseTajweedWords(v.text_uthmani_tajweed)
+      base.map(({ a, ref, tajweed, translation }) => {
         const asWord = (w: (typeof ref)[number], status?: WordStatus) => ({
           uthmani: w.uthmani,
           status,
@@ -137,7 +160,7 @@ export default function TapSession({
           ayah: a,
           words: ref.map((w) => asWord(w)),
           tajweed,
-          translation: v.translation,
+          translation,
         }
 
         const tr = ayahTr[a]
@@ -165,14 +188,15 @@ export default function TapSession({
         )
         return {
           a,
-          render: { ayah: a, words: ref.map((w, i) => asWord(w, types[i])), tajweed, translation: v.translation },
+          render: { ayah: a, words: ref.map((w, i) => asWord(w, types[i])), tajweed, translation },
           res,
           coaching,
           unheard: false,
         }
       }),
-    [verses, ayahTr],
+    [base, ayahTr],
   )
+  const renderAyat = useMemo(() => views.map((v) => v.render), [views])
 
   const summary = useMemo(() => {
     let M = 0
@@ -191,20 +215,17 @@ export default function TapSession({
   }, [views])
 
   // Bank the graded session once its results settle.
-  const bankedRef = useRef(false)
-  useEffect(() => {
-    if (!showResults || busy) return
-    if (bankedRef.current || summary.total === 0) return
-    bankedRef.current = true
-    onSessionComplete({ surah, ayat: summary.graded, words: summary.total, correct: summary.M })
-  }, [showResults, busy, summary, surah, onSessionComplete])
+  const result = useMemo<SessionResult | null>(
+    () => (summary.total > 0 ? { surah, ayat: summary.graded, words: summary.total, correct: summary.M } : null),
+    [summary, surah],
+  )
+  useBankOnce(showResults && !busy, result, onSessionComplete)
 
   async function startSession() {
     setErr(null)
     setShowResults(false)
     setAyahTr({})
     marksRef.current = []
-    bankedRef.current = false
     setCurrent(1)
     await start()
     recStartRef.current = Date.now()
@@ -246,7 +267,7 @@ export default function TapSession({
         const ayah = 1 + i
         if (ayah > versesCount) break
         setProgress(`grading ayah ${ayah} (${i + 1}/${clips.length})…`)
-        trs[ayah] = await transcribeMaybeChunked(clips[i], setProgress)
+        trs[ayah] = await transcribeMaybeChunked(clips[i]!, setProgress) // in range: i < clips.length
       }
       setAyahTr(trs)
     } catch (e) {
@@ -260,7 +281,6 @@ export default function TapSession({
   function resetSession() {
     setAyahTr({})
     marksRef.current = []
-    bankedRef.current = false
     setCurrent(1)
     setShowResults(false)
     setErr(null)
@@ -268,18 +288,7 @@ export default function TapSession({
 
   return (
     <>
-      <section className="py-2">
-        <VerseList
-          ayat={views.map((v) => v.render)}
-          currentAyah={showResults ? undefined : recording ? current : (focusAyah ?? current)}
-          hideText={hideText}
-          showTajweed={showTajweed}
-          showTranslation={showTranslation}
-          reciting={recording}
-        />
-      </section>
-
-      <section className="rounded-card border bg-surface p-5">
+      <StickyControlBar host={controlsHost}>
         {showResults ? (
           <button onClick={resetSession} className="rounded-field bg-ink px-4 py-2 text-body font-medium text-white">
             Practice this surah again
@@ -323,16 +332,26 @@ export default function TapSession({
           </p>
         )}
         {err && <p className="mt-2 text-meta text-wrong">{err}</p>}
+      </StickyControlBar>
+
+      <section className="py-2">
+        <VerseList
+          ayat={renderAyat}
+          currentAyah={showResults ? undefined : recording ? current : (focusAyah ?? current)}
+          focusNonce={focusNonce}
+          hideText={hideText}
+          showTajweed={showTajweed}
+          showTranslation={showTranslation}
+          reciting={recording}
+        />
       </section>
 
       {showResults && !busy && (
-        <section className="rounded-card border bg-surface p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <p className="text-body font-medium">Results — {summary.graded} ayat</p>
-            <span className="rounded-full bg-sunken px-2.5 py-1 text-meta text-ink-2">
-              {summary.M} correct · {summary.S} wrong · {summary.D} missed · {summary.pct}%
-            </span>
-          </div>
+        <ResultsCard
+          title={`Results — ${summary.graded} ayat`}
+          pill={`${summary.M} correct · ${summary.S} wrong · ${summary.D} missed · ${summary.pct}%`}
+          footnote="Verses above are revealed and coloured: green = correct, red = wrong, amber = missed."
+        >
           {summary.S + summary.D === 0 && !views.some((v) => v.unheard) ? (
             <p className="text-body text-ok">Mā shāʾ Allāh — every word matched across all ayat.</p>
           ) : (
@@ -340,18 +359,7 @@ export default function TapSession({
               {views
                 .filter((v) => v.res && v.res.S + v.res.D + v.res.I > 0 && v.coaching)
                 .map((v) => (
-                  <div key={v.a} className="rounded-field bg-sunken p-3">
-                    <p className="mb-1 text-meta font-medium text-muted">Ayah {v.a}</p>
-                    {v.coaching!.hedge && <p className="mb-1 text-meta text-missed">{v.coaching!.hedge}</p>}
-                    {v.coaching!.note && <p className="mb-1 text-meta text-muted">{v.coaching!.note}</p>}
-                    <ul className="space-y-1">
-                      {v.coaching!.tips.map((t, i) => (
-                        <li key={i} dir="auto" className="text-body text-ink">
-                          • {t}
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
+                  <CoachingTips key={v.a} ayah={v.a} coaching={v.coaching!} />
                 ))}
               {views
                 .filter((v) => v.unheard)
@@ -362,10 +370,7 @@ export default function TapSession({
                 ))}
             </div>
           )}
-          <p className="mt-3 text-meta text-muted">
-            Verses above are revealed and coloured: green = correct, red = wrong, amber = missed.
-          </p>
-        </section>
+        </ResultsCard>
       )}
     </>
   )

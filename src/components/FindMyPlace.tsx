@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { locate, type LocateHit } from '../lib/locate'
-import { GroqProxyTranscriber } from '../lib/transcriber'
+import { defaultTranscriber } from '../lib/transcriber'
 import { useQuranIndex } from '../lib/useQuranIndex'
 import { useRecorder } from '../lib/useRecorder'
 import { MicIcon } from './Icons'
@@ -11,8 +11,6 @@ import { MicIcon } from './Icons'
 // It offers rather than jumps, and it says "not sure" out loud. A confident
 // wrong jump in a study tool is worse than no answer, and formulaic openings
 // (the basmala opens 113 surahs) are genuinely ambiguous — see locate().
-
-const transcriber = new GroqProxyTranscriber()
 
 /** Long enough for the trigram index to have several windows to vote with. */
 const LISTEN_MS = 6000
@@ -30,6 +28,10 @@ export default function FindMyPlace({ onJump }: Props) {
   const [hits, setHits] = useState<LocateHit[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
+
+  // Navigating away mid-transcription should cancel the request, not let it
+  // finish against a component that no longer exists.
+  useEffect(() => () => abortRef.current?.abort(), [])
 
   async function run() {
     setError(null)
@@ -57,7 +59,7 @@ export default function FindMyPlace({ onJump }: Props) {
     try {
       abortRef.current = new AbortController()
       const [{ text }, idx] = await Promise.all([
-        transcriber.transcribe(clip, abortRef.current.signal),
+        defaultTranscriber.transcribe(clip, abortRef.current.signal),
         indexPromise,
       ])
       if (!idx) {

@@ -22,7 +22,7 @@
 - **GitHub repo (AGPL-3.0)** — https://github.com/Safad70/Quran-Coach (strong copyleft; verified no secrets published).
 - **🎯 Live follow-along** — tap the mic once and recite; words colour in as they're heard, the current ayah auto-scrolls, no taps between ayat. Streaming snapshots → Whisper → incremental cursor alignment (`follow.ts` + `useLiveFollow.ts`).
 - **Progress & streaks** — daily streak, ayat goal, 7-day activity strip, per-surah strength + "worth revisiting". localStorage only; nothing leaves the device (`progress.ts`).
-- **Test suite** — `npm test` covers the live aligner, streak arithmetic, tajweed parsing and coaching (`spike/*_test.ts`, run via tsc so it works on any platform). `npm run test:locate` additionally needs network.
+- **Test suite** — `npm test` (vitest) covers the live aligner + follower, streak arithmetic, tajweed parsing, coaching + batch `align()`, Arabic normalization regressions, the audio silence-splitter, the `/api/transcribe` origin allowlist, and "recite anywhere" accuracy against a checked-in corpus fixture (no network). CI (`.github/workflows/ci.yml`) runs typecheck + lint + tests + build on every push/PR.
 - **🎨 "Mihrab" design system** — `src/index.css`: warm near-monochrome page, one green accent, full dark mode (`.light`/`.dark` on `<html>`, OS default with neither), measured contrast throughout (Qur'anic text 18.02:1 light / 15.68:1 dark). Persisted Auto/Light/Dark toggle.
 - **Three real defects found and fixed** (all pre-existing, all verified in-browser):
   1. **Qur'anic text was rendering in Times New Roman.** `index.css` asked for `"Amiri"` — never loaded, and not a system font anywhere; `index.html` had no font link. Now loads **Amiri Quran** (the Qur'anic cut — the family name matters, `"Amiri"` is a different face) with mushaf sizing and 2.6 leading so tashkeel stacks don't collide.
@@ -31,13 +31,13 @@
 - **Correctness display reworked** — Qur'anic ink is never recoloured. Status rides on a background wash + a bar whose **style** (thin/thick/dashed/dotted) is the primary channel, so it survives colour blindness, keeps the text at 18:1, and leaves text colour to tajweed permanently — the two systems now coexist instead of one hiding the other.
 - **"Recite anywhere" locator** (`locate.ts`, `useQuranIndex.ts`) — finds where you are from a few seconds of recitation, mid-ayah included, ~0.7 ms, offline after first load. Built because Quran.com `/search` provably can't: it returns 20:6 for a mid-ayah Ayat al-Kursi pickup and never says "no match".
 - **Translations + per-word meanings** in `quran.ts` — word glosses and transliterations were already in the payload and being discarded.
+- **Find-my-place + translations wired up** — `FindMyPlace.tsx` renders the locator (App.tsx), and `VerseList` renders translations + tappable word glosses; both session modes thread `showTranslation` through.
+- **Hardening pass (Aug 2026)** — full security + quality review, then fixes: mic-capture races closed (double-tap, unmount-during-permission-prompt, stop-during-segment-cycle — the mic can no longer stay hot with an idle UI, and no orphaned loop can burn the Groq quota); `Follower.ingest` no longer wipes a segment's marks on an empty/garbled tick; soft-skip forgives by op type (a leading sub stays graded); render path is O(changed ayat) (per-surah tajweed parse, memoized `AyahLine` rows, `content-visibility`); surah pages fetch in parallel with cache + abort; fonts self-hosted (no visitor IPs to Google — GDPR Art. 9 exposure); `wrangler.toml` added (fixes `pages dev`, pins compatibility_date); functions/ typechecked (`PagesFunction`, origin allowlist extracted + table-tested); tests ported to vitest + CI; eslint (react-hooks) added; shared `StickyControlBar`/`ResultsCard`/`useBankOnce` deduplicate the session modes; **session controls moved to the top of the page** (portal under the header).
 
 ## 🔨 Now
-- [ ] **Wire up the built-but-unused pieces**: the locator needs a "find my place" button; `quran.ts` now returns translations + word meanings that no component renders yet (`VerseList` accepts `showTranslation`).
-- [ ] Then: Turnstile, or Phase 2.
+- [ ] **Cloudflare Turnstile** on `/api/transcribe` — the speed-bump is live; Turnstile is the real anti-bot wall (needs your Turnstile sitekey + secret). **Now more urgent:** live mode makes ~1 request every 0.8 s per reciter, so the quota burns far faster than batch mode did.
 
 ## ⏭️ Next
-- [ ] **Cloudflare Turnstile** on `/api/transcribe` — the speed-bump is live; Turnstile is the real anti-bot wall (needs your Turnstile sitekey + secret). **Now more urgent:** live mode makes ~1 request every 1.8 s per reciter, so the quota burns far faster than batch mode did.
 - [ ] **Tune live following on real recitation** — `TICK_MS`, `SEGMENT_TARGET_MS` and `SOFT_SKIP_MAX` in `useLiveFollow.ts` / `follow.ts` were reasoned out, not measured. Check highlight lag and false-skip rate on a phone.
 - [ ] **Mushaf UI** — dark mode, Uthmanic webfont, full-bleed page, bigger mobile mic (the remaining "feels like Tarteel" gap).
 - [ ] **Word-by-word highlight** on reference playback (Quran.com audio segments / QUL word timings).
@@ -67,5 +67,5 @@
 - **Nothing above `.quran` may clip** — no `overflow-hidden`, `truncate`, `line-clamp` or fixed height. It shears the tops off shadda+madda stacks.
 - **Verify CSS in the production build, not `vite dev`.** The dev server did not emit Tailwind's utility layer for `src/index.css`, so `bg-page` had no rule and the theme looked broken while being correct. `npm run preview` is the honest check.
 - **Fonts are a wish list, not a spec.** A stack silently grants the *last* wish; `document.fonts.check()` is the only way to know what a user actually sees.
-- **Deploy:** `npm run build` → `wrangler pages deploy dist` (from `/root/quran-coach`).
+- **Deploy:** `npm run build` → `npx wrangler pages deploy` (project name, output dir and compatibility_date live in `wrangler.toml`).
 - **QUL** (Tarteel's open MIT library, qul.tarteel.ai): rich data (tajweed, word timings, morphology, mutashabihat) but export/self-host, no turnkey API.

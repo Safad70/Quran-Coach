@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import LiveSession from './components/LiveSession'
 import ProgressPanel from './components/ProgressPanel'
 import TapSession from './components/TapSession'
@@ -25,10 +25,20 @@ function ReferencePlayer({ reciter, surah, ayat }: { reciter: string; surah: num
   useEffect(() => setIdx(-1), [reciter, surah, ayat])
   useEffect(() => {
     const a = audioRef.current
-    if (!a || idx < 0 || idx >= ayat.length) return
-    a.src = everyAyahUrl(reciter, surah, ayat[idx])
+    if (!a) return
+    if (idx < 0 || idx >= ayat.length) {
+      // Stop must actually stop: without the pause, "Stop" only relabelled the
+      // button while the clip played on — straight into the mic in live mode.
+      a.pause()
+      a.removeAttribute('src')
+      a.load()
+      return
+    }
+    a.src = everyAyahUrl(reciter, surah, ayat[idx]!) // in range: 0 <= idx < ayat.length checked above
     a.play().catch(() => {})
   }, [idx, ayat, reciter, surah])
+  // A detached <audio> element can keep playing until GC — silence it on unmount.
+  useEffect(() => () => audioRef.current?.pause(), [])
 
   const playing = idx >= 0 && idx < ayat.length
   return (
@@ -44,16 +54,23 @@ function ReferencePlayer({ reciter, surah, ayat }: { reciter: string; surah: num
 export default function App() {
   const [chapters, setChapters] = useState<Chapter[]>([])
   const [surah, setSurah] = useState(1)
-  const [reciter, setReciter] = useState(RECITERS[0].folder)
+  const [reciter, setReciter] = useState(RECITERS[0]!.folder)
   const [verses, setVerses] = useState<Verse[]>([])
   const [loading, setLoading] = useState(false)
   const [hideText, setHideText] = useState(false)
   const [showTajweed, setShowTajweed] = useState(true)
   const [translationId, setTranslationId] = useState<number | 0>(DEFAULT_TRANSLATION)
   const [mode, setMode] = useState<Mode>('live')
-  // Ayah to reveal after a "find my place" jump; cleared once shown.
-  const [jumpTo, setJumpTo] = useState<number | null>(null)
+  // Ayah to reveal after a "find my place" jump. One-shot for real: cleared when
+  // a session starts (the sessions call onFocusConsumed) and when the surah
+  // changes by hand. The nonce lets a repeat jump to the same ayah re-scroll.
+  const [jumpTo, setJumpTo] = useState<{ ayah: number; nonce: number } | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  // Host element the sessions portal their sticky control bar into, so the mic
+  // sits at the top of the page (directly under the header) rather than after
+  // the pickers. A callback ref in state, not a useRef: the sessions must
+  // re-render once the element exists.
+  const [controlsHost, setControlsHost] = useState<HTMLDivElement | null>(null)
 
   const { progress, record, streak, today } = useProgress()
   const { theme, setTheme } = useTheme()
@@ -63,25 +80,45 @@ export default function App() {
   }, [])
 
   useEffect(() => {
-    let cancelled = false
+    // Abort, don't just ignore: flipping through surahs used to leave up to six
+    // stale page fetches per surah competing for bandwidth with the one the
+    // user actually settled on.
+    const ac = new AbortController()
     setLoading(true)
     setVerses([])
     setErr(null)
-    getChapterVerses(surah, translationId || undefined)
-      .then((v) => !cancelled && setVerses(v))
-      .catch((e) => !cancelled && setErr(String(e)))
-      .finally(() => !cancelled && setLoading(false))
-    return () => {
-      cancelled = true
-    }
+    getChapterVerses(surah, translationId || undefined, ac.signal)
+      .then((v) => setVerses(v))
+      .catch((e) => {
+        if (!(e instanceof Error && e.name === 'AbortError')) setErr(String(e))
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLoading(false)
+      })
+    return () => ac.abort()
   }, [surah, translationId])
+
+  const consumeJump = useCallback(() => setJumpTo(null), [])
+
+  // The controls bar sticks directly under the header, so it needs the header's
+  // real height — which changes when the title wraps on narrow screens.
+  const headerRef = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const el = headerRef.current
+    if (!el) return
+    const publish = () => document.documentElement.style.setProperty('--header-h', `${el.offsetHeight}px`)
+    publish()
+    const ro = new ResizeObserver(publish)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const chapter = chapters.find((c) => c.id === surah)
   const firstAyah = useMemo(() => [1], [])
 
   return (
     <div className="min-h-dvh bg-page text-ink">
-      <header className="sticky top-0 z-10 border-b bg-dock backdrop-blur-xl">
+      <header ref={headerRef} className="sticky top-0 z-20 border-b bg-dock backdrop-blur-xl">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <h1 className="text-title font-semibold">Quran Recitation Coach</h1>
@@ -122,6 +159,15 @@ export default function App() {
         </div>
       </header>
 
+      {/* The session's control bar (mic / start-stop) portals in here, so it is
+          the first thing on the page and stays pinned under the header. The
+          STICKY lives on this host, not on the portaled section: a sticky box
+          can only travel within its parent's content box, and the section is
+          its host's only child — sticky on the section would have zero slack
+          and silently never engage. On the host, the containing block is the
+          full-height page root, the same reason the header's sticky works. */}
+      <div ref={setControlsHost} className="sticky top-[var(--header-h,4rem)] z-10" />
+
       <main className="mx-auto max-w-2xl space-y-5 px-4 py-6">
         <section className="grid grid-cols-2 gap-3">
           <label className="text-body">
@@ -129,7 +175,10 @@ export default function App() {
             <select
               className="w-full rounded-field border bg-surface px-2 py-2"
               value={surah}
-              onChange={(e) => setSurah(Number(e.target.value))}
+              onChange={(e) => {
+                setSurah(Number(e.target.value))
+                setJumpTo(null) // a hand-picked surah supersedes any pending jump
+              }}
             >
               {chapters.map((c) => (
                 <option key={c.id} value={c.id}>
@@ -173,7 +222,7 @@ export default function App() {
           <FindMyPlace
             onJump={(s, a) => {
               setSurah(s)
-              setJumpTo(a)
+              setJumpTo((j) => ({ ayah: a, nonce: (j?.nonce ?? 0) + 1 }))
             }}
           />
         </div>
@@ -221,7 +270,10 @@ export default function App() {
             hideText={hideText}
             showTajweed={showTajweed}
             showTranslation={translationId > 0}
-            focusAyah={jumpTo}
+            focusAyah={jumpTo?.ayah}
+            focusNonce={jumpTo?.nonce}
+            onFocusConsumed={consumeJump}
+            controlsHost={controlsHost}
             onSessionComplete={record}
           />
         ) : (
@@ -232,7 +284,10 @@ export default function App() {
             hideText={hideText}
             showTajweed={showTajweed}
             showTranslation={translationId > 0}
-            focusAyah={jumpTo}
+            focusAyah={jumpTo?.ayah}
+            focusNonce={jumpTo?.nonce}
+            onFocusConsumed={consumeJump}
+            controlsHost={controlsHost}
             onSessionComplete={record}
           />
         )}
@@ -242,7 +297,10 @@ export default function App() {
           streak={streak}
           today={today}
           chapters={chapters}
-          onPickSurah={setSurah}
+          onPickSurah={(s) => {
+            setSurah(s)
+            setJumpTo(null)
+          }}
         />
 
         {err && <p className="text-center text-meta text-wrong">{err}</p>}

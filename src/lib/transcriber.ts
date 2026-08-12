@@ -48,6 +48,15 @@ function fileNameFor(type: string): string {
   return 'recitation.webm'
 }
 
+/** What /api/transcribe replies with, typed as consumed. */
+interface TranscribeResponse {
+  text?: string
+  duration?: number | null
+  avg_logprob?: number | null
+  no_speech_prob?: number | null
+  error?: unknown
+}
+
 /**
  * Real engine #1: posts the recording to our own /api/transcribe proxy (a
  * Cloudflare Pages Function) that calls Groq Whisper with the secret key.
@@ -62,8 +71,13 @@ export class GroqProxyTranscriber implements Transcriber {
     const fd = new FormData()
     fd.append('file', audio, fileNameFor(audio.type))
     const res = await fetch(this.endpoint, { method: 'POST', body: fd, signal })
-    const data = (await res.json().catch(() => ({}))) as Record<string, any>
-    if (!res.ok || data.error) throw new Error(data.error || `transcribe: HTTP ${res.status}`)
+    const data = (await res.json().catch(() => ({}))) as TranscribeResponse
+    if (!res.ok || data.error) {
+      // The proxy passes upstream error bodies through, which are not always
+      // strings — never let "[object Object]" reach the UI.
+      const msg = typeof data.error === 'string' && data.error ? data.error : `transcribe: HTTP ${res.status}`
+      throw new Error(msg)
+    }
     return {
       text: (data.text ?? '').trim(),
       durationSec: data.duration ?? undefined,
@@ -72,3 +86,10 @@ export class GroqProxyTranscriber implements Transcriber {
     }
   }
 }
+
+/**
+ * The engine the app currently uses, chosen HERE and nowhere else — components
+ * import this instance rather than constructing engines, so swapping to an
+ * on-device model (or adding a user-facing setting) is a one-line change.
+ */
+export const defaultTranscriber: Transcriber = new GroqProxyTranscriber()

@@ -1,0 +1,11 @@
+# Cloudflare Pages config-as-code. Before this file existed the project name
+# lived only in a README command line, `npx wrangler pages dev` refused to run
+# (nothing told it where the assets were), and the Functions runtime floated on
+# the dashboard's default compatibility date.
+name = "quran-coach"
+pages_build_output_dir = "dist"
+# Must not exceed what the pinned wrangler's bundled workerd supports (4.98.0
+# ships workerd 1.20260603.1, max date 2026-06-10) or `pages dev` fails to
+# start with "newest date supported by this server binary". Bump alongside
+# wrangler upgrades.
+compatibility_date = "2026-06-01"

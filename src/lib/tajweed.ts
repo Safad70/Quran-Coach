@@ -69,7 +69,7 @@ export function parseTajweed(markup: string): TajweedRun[] {
   TAJWEED_TAG.lastIndex = 0
   while ((m = TAJWEED_TAG.exec(s)) !== null) {
     if (m.index > last) runs.push({ text: s.slice(last, m.index) })
-    runs.push({ text: m[2], rule: m[1] })
+    runs.push({ text: m[2]!, rule: m[1] }) // both groups are non-optional in TAJWEED_TAG
     last = TAJWEED_TAG.lastIndex
   }
   if (last < s.length) runs.push({ text: s.slice(last) })

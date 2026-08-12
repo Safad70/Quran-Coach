@@ -52,21 +52,3 @@ export const FlameIcon = ({ className }: IconProps) => (
   </svg>
 )
 
-export const CheckIcon = ({ className }: IconProps) => (
-  <svg {...base(className)}>
-    <path d="m4.5 12.5 5 5 10-11" />
-  </svg>
-)
-
-export const NextIcon = ({ className }: IconProps) => (
-  <svg {...base(className)}>
-    <path d="m9 5 7 7-7 7" />
-  </svg>
-)
-
-export const RotateIcon = ({ className }: IconProps) => (
-  <svg {...base(className)}>
-    <path d="M3.5 12a8.5 8.5 0 1 1 2.9 6.4" />
-    <path d="M3 5.5V12h6.5" />
-  </svg>
-)
